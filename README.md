@@ -20,6 +20,7 @@ subcommands run as no-op stubs. Real implementation lands per
 - [`docs/usage.md`](docs/usage.md) — CLI flags + env vars; server + client setup
 - [`docs/why.md`](docs/why.md) — when to pick this over Cloudflare Tunnel / ngrok / Tailscale
 - [`docs/roadmap.md`](docs/roadmap.md) — phased implementation plan
+- [`deploy/README.md`](deploy/README.md) — staging deploy pipeline (rsync + cargo build + systemd unit)
 
 ## Quick taste (once Phase 2 lands)
 
