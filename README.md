@@ -10,9 +10,11 @@ filtering / per-method rate limiting.
 
 ## Status
 
-**Scaffold only.** Binary builds, `--help` works, `server` and `client`
-subcommands run as no-op stubs. Real implementation lands per
-[`docs/roadmap.md`](docs/roadmap.md).
+Production-oriented MVP. The binary runs a real multi-tenant rendezvous
+server and a reconnecting tunnel client. It supports HTTP forwarding,
+SSE pass-through, registration tokens, edge A2A bearer/API-key filtering,
+per-tunnel and per-RPC-method in-memory rate limits, request body limits,
+admin stats, systemd units, and Docker builds.
 
 ## Documentation
 
@@ -22,7 +24,7 @@ subcommands run as no-op stubs. Real implementation lands per
 - [`docs/roadmap.md`](docs/roadmap.md) — phased implementation plan
 - [`deploy/README.md`](deploy/README.md) — staging deploy pipeline (rsync + cargo build + systemd unit)
 
-## Quick taste (once Phase 2 lands)
+## Quick Taste
 
 Server side (public VPS):
 

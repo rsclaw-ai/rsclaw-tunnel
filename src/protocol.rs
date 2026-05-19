@@ -37,7 +37,7 @@ use serde::{Deserialize, Serialize};
 
 pub type StreamId = u32;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ControlFrame {
     Hello {
@@ -103,3 +103,63 @@ pub fn decode_body(buf: &[u8]) -> Option<(StreamId, u8, &[u8])> {
 }
 
 pub const PROTOCOL_VERSION: u32 = 1;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn control_frames_round_trip_through_json() {
+        let frames = vec![
+            ControlFrame::Hello {
+                protocol_version: PROTOCOL_VERSION,
+                tunnel_id: "alice-prod".to_string(),
+                bearer: Some("register-token".to_string()),
+            },
+            ControlFrame::HelloAck {
+                protocol_version: PROTOCOL_VERSION,
+                server_id: "server-1".to_string(),
+            },
+            ControlFrame::RequestHead {
+                stream_id: 7,
+                method: "POST".to_string(),
+                path: "/api/v1/a2a".to_string(),
+                headers: vec![("content-type".to_string(), "application/json".to_string())],
+                rpc_method: Some("message/send".to_string()),
+            },
+            ControlFrame::RequestEnd { stream_id: 7 },
+            ControlFrame::ResponseHead {
+                stream_id: 7,
+                status: 200,
+                headers: vec![("content-type".to_string(), "text/event-stream".to_string())],
+            },
+            ControlFrame::ResponseEnd {
+                stream_id: 7,
+                error: None,
+            },
+            ControlFrame::Cancel { stream_id: 7 },
+        ];
+
+        for frame in frames {
+            let json = serde_json::to_string(&frame).expect("serialize frame");
+            let decoded: ControlFrame = serde_json::from_str(&json).expect("deserialize frame");
+            assert_eq!(decoded, frame);
+        }
+    }
+
+    #[test]
+    fn binary_body_frames_round_trip() {
+        let payload = b"hello body";
+        let encoded = encode_body(42, KIND_REQ_BODY, payload);
+        let decoded = decode_body(&encoded).expect("valid body frame");
+
+        assert_eq!(decoded.0, 42);
+        assert_eq!(decoded.1, KIND_REQ_BODY);
+        assert_eq!(decoded.2, payload);
+    }
+
+    #[test]
+    fn short_binary_body_frame_is_rejected() {
+        assert_eq!(decode_body(&[0, 1, 2, 3]), None);
+    }
+}

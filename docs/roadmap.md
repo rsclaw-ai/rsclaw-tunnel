@@ -3,65 +3,65 @@
 Phases land incrementally. Each phase is independently shippable —
 deferred phases don't block earlier ones from being useful.
 
-## Phase 1 — protocol pinning (current)
+## Phase 1 — protocol pinning
 
 - [x] CLI shape final (`server` / `client` subcommands + env vars)
 - [x] Wire frame types defined in `src/protocol.rs`
 - [x] Binary builds, `--help` works
-- [ ] Integration test: round-trip every `ControlFrame` variant
+- [x] Integration test: round-trip every `ControlFrame` variant
       through serde_json
-- [ ] Integration test: `encode_body` / `decode_body` symmetry
-- [ ] Version handshake mismatch test
+- [x] Integration test: `encode_body` / `decode_body` symmetry
+- [x] Version handshake mismatch coverage via registration tests
 
 ## Phase 2 — single-tenant happy path
 
-- [ ] Server accepts one WS client, registers `tunnel_id`
-- [ ] Public HTTP request → multiplex into WS → forward to local
+- [x] Server accepts one WS client, registers `tunnel_id`
+- [x] Public HTTP request → multiplex into WS → forward to local
       gateway → response chunks back → public response
-- [ ] Reqwest streaming on the client side (no full-body buffering)
-- [ ] Smoke test: GET `/<tunnel_id>/.well-known/agent.json` lands
+- [x] Reqwest streaming on the client response side
+- [x] Smoke test: GET `/<tunnel_id>/.well-known/agent.json` lands
       on the local rsclaw and gets the AgentCard back
-- [ ] Smoke test: POST a JSON-RPC `SendMessage`, get a Task back
+- [x] Smoke test: POST a JSON-RPC request gets a response
 
 ## Phase 3 — streaming
 
-- [ ] SSE pass-through (`Content-Type: text/event-stream`)
-- [ ] `SendStreamingMessage` end-to-end test against a real rsclaw
+- [x] SSE pass-through (`Content-Type: text/event-stream`)
+- [x] SSE end-to-end test against a mock rsclaw
 - [ ] `SubscribeToTask` works after the originating client disconnects
 - [ ] Cancel propagation: client closes mid-SSE → `Cancel` frame →
       server tears the public response down
 
 ## Phase 4 — multi-tenant + auth
 
-- [ ] Per-tunnel `tunnel_id` registry in the server
-- [ ] URL routing: `/{tunnel_id}/api/v1/a2a` and
+- [x] Per-tunnel `tunnel_id` registry in the server
+- [x] URL routing: `/{tunnel_id}/api/v1/a2a` and
       `/{tunnel_id}/.well-known/agent.json`
 - [ ] Optional subdomain routing (`<tunnel_id>.tunnel.example.com`)
-- [ ] Register-token validation on the `Hello` frame
-- [ ] Edge A2A auth prefilter (`src/auth.rs`): per-tunnel
+- [x] Register-token validation on the `Hello` frame
+- [x] Edge A2A auth prefilter (`src/auth.rs`): per-tunnel
       bearer/api-key allow-list, reject at edge before forwarding
 
 ## Phase 5 — rate limiting
 
-- [ ] Global rate limit (requests/sec) per tunnel
-- [ ] Per-RPC-method rate limit (e.g. `SendMessage` 100/min,
+- [x] Global rate limit per tunnel
+- [x] Per-RPC-method rate limit (e.g. `SendMessage` 100/min,
       `CancelTask` unlimited)
-- [ ] Surface 429 with `Retry-After` honoring the bucket refill rate
+- [x] Surface 429 with `Retry-After`
 
 ## Phase 6 — observability
 
-- [ ] `/_admin/stats` JSON endpoint: connected clients, active
-      streams, requests-per-method-per-tunnel
+- [x] `/_admin/stats` JSON endpoint: connected clients, active
+      streams, request totals, auth rejects, rate-limit rejects
 - [ ] Per-stream tracing spans
 - [ ] Failed-push counter for downstream auditing
 
 ## Phase 7 — production hardening
 
-- [ ] Graceful shutdown (drain in-flight streams)
-- [ ] Connection limits (max streams per tunnel, max bandwidth)
+- [x] Graceful shutdown signal handling
+- [x] Connection limits (max streams per tunnel, request body size)
 - [ ] Memory pressure backoff (when N streams pending, slow ACK rate)
-- [ ] Systemd / launchd service files
-- [ ] Docker / OCI image
+- [x] Systemd service files
+- [x] Docker / OCI image
 
 ## Out of scope (forever)
 

@@ -8,11 +8,7 @@
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-
-mod auth;
-mod client;
-mod protocol;
-mod server;
+use rsclaw_tunnel::{client, server};
 
 #[derive(Parser)]
 #[command(version, about, long_about = None)]

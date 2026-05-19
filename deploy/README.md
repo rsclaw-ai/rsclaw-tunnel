@@ -66,6 +66,43 @@ Override host/user/port:
    journalctl -u rsclaw-tunnel-server -f
    ```
 
+## Production config
+
+At minimum set registration tokens:
+
+```bash
+sudo systemctl edit rsclaw-tunnel-server.service
+```
+
+```ini
+[Service]
+Environment=RSCLAW_TUNNEL_REGISTER_TOKENS=tok-1,tok-2,tok-3
+Environment=RSCLAW_TUNNEL_A2A_AUTH_FILE=/etc/rsclaw-tunnel/a2a-auth.json
+Environment=RSCLAW_TUNNEL_REQUESTS_PER_MINUTE_PER_TUNNEL=600
+Environment=RSCLAW_TUNNEL_REQUESTS_PER_MINUTE_PER_METHOD=120
+```
+
+For local development only, open registration is explicit:
+
+```ini
+[Service]
+Environment=RSCLAW_TUNNEL_ALLOW_OPEN_REGISTRATION=true
+```
+
+Install the client unit on the host that runs the private rsclaw gateway,
+then override `RSCLAW_TUNNEL_SERVER`, `RSCLAW_TUNNEL_ID`,
+`RSCLAW_TUNNEL_TOKEN`, and `RSCLAW_TUNNEL_LOCAL_PORT`.
+
+## Docker
+
+```bash
+docker build -t rsclaw-tunnel:local .
+docker run --rm -p 7777:7777 \
+  -e RSCLAW_TUNNEL_LISTEN=0.0.0.0:7777 \
+  -e RSCLAW_TUNNEL_REGISTER_TOKENS=tok-1 \
+  rsclaw-tunnel:local server
+```
+
 ## What's NOT in here
 
 - **TLS termination** — the binary speaks plain HTTP/WS. Front it with
@@ -86,12 +123,6 @@ Override host/user/port:
 
 ## Status (May 2026)
 
-Binary builds + runs `--help` cleanly on `ai-server`. `server::run`
-and `client::run` are stubs (print warning, exit). Full implementation
-lands per [`docs/roadmap.md`](../docs/roadmap.md) — protocol pinning →
-single-tenant happy path → SSE pass-through → multi-tenant → rate
-limiting → observability → production hardening.
-
-The deploy pipeline is in place now so each phase can be deployed for
-staging tests as it lands, rather than building deployment + protocol
-in parallel.
+The deploy pipeline now ships a real server/client implementation:
+multi-tenant tunnel registration, HTTP and SSE forwarding, edge auth,
+rate limiting, stats, systemd units, and Docker image builds.

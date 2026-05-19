@@ -16,9 +16,15 @@ WorkingDirectory=/home/ai/rsclaw-tunnel
 # with [Service] / Environment= lines.
 Environment=RUST_LOG=info
 Environment=RSCLAW_TUNNEL_LISTEN=0.0.0.0:7777
+Environment=RSCLAW_TUNNEL_MAX_STREAMS_PER_TUNNEL=256
+Environment=RSCLAW_TUNNEL_MAX_REQUEST_BODY_BYTES=16777216
+Environment=RSCLAW_TUNNEL_REQUESTS_PER_MINUTE_PER_TUNNEL=600
+Environment=RSCLAW_TUNNEL_REQUESTS_PER_MINUTE_PER_METHOD=120
 # Leave RSCLAW_TUNNEL_REGISTER_TOKENS unset to disable client registration
-# auth (dev mode). Set in an override conf for production:
+# auth only when RSCLAW_TUNNEL_ALLOW_OPEN_REGISTRATION=true. Set tokens in
+# an override conf for production:
 #   Environment=RSCLAW_TUNNEL_REGISTER_TOKENS=tok-1,tok-2,tok-3
+#   Environment=RSCLAW_TUNNEL_A2A_AUTH_FILE=/etc/rsclaw-tunnel/a2a-auth.json
 
 ExecStart=/home/ai/rsclaw-tunnel/target/release/rsclaw-tunnel server
 

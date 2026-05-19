@@ -1,0 +1,43 @@
+[Unit]
+Description=rsclaw-tunnel client (A2A reverse tunnel bridge)
+Documentation=https://github.com/rsclaw-ai/rsclaw-tunnel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rsclaw
+Group=rsclaw
+WorkingDirectory=/opt/rsclaw-tunnel
+
+Environment=RUST_LOG=info
+Environment=RSCLAW_TUNNEL_SERVER=wss://tunnel.example.com
+Environment=RSCLAW_TUNNEL_ID=alice-prod
+Environment=RSCLAW_TUNNEL_LOCAL_PORT=18888
+# Set in an override or EnvironmentFile:
+#   Environment=RSCLAW_TUNNEL_TOKEN=register-token
+
+ExecStart=/opt/rsclaw-tunnel/rsclaw-tunnel client
+
+Restart=always
+RestartSec=5s
+StartLimitIntervalSec=120
+StartLimitBurst=10
+
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=read-only
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictRealtime=true
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
