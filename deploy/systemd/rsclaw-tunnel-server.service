@@ -3,6 +3,8 @@ Description=rsclaw-tunnel server (A2A-aware reverse tunnel rendezvous)
 Documentation=https://github.com/rsclaw-ai/rsclaw-tunnel
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -32,8 +34,6 @@ ExecStart=/home/ai/rsclaw-tunnel/rsclaw-tunnel server
 # Restart policy — generous backoff so a misconfig doesn't flap.
 Restart=on-failure
 RestartSec=10s
-StartLimitIntervalSec=120
-StartLimitBurst=5
 
 # Hardening (light touch; the binary doesn't need much beyond network).
 NoNewPrivileges=true
