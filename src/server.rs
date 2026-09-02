@@ -25,7 +25,7 @@ use crate::auth::{AuthConfig, AuthOutcome};
 use crate::config::ServerSettings;
 use crate::protocol::{ControlFrame, KIND_RES_BODY, PROTOCOL_VERSION, decode_body, encode_body};
 use crate::rate_limit::TokenBucket;
-use crate::registry::{Registry, TunnelSender};
+use crate::registry::{OpenStreamError, Registry, TunnelSender};
 use crate::stream::{OutboundFrame, ResponseHeadData};
 
 #[derive(Args, Debug, Clone)]
@@ -56,7 +56,7 @@ pub struct ServerArgs {
     )]
     pub max_streams_per_tunnel: usize,
     /// Maximum public request body bytes accepted before forwarding.
-    #[arg(long, env = "RSCLAW_TUNNEL_MAX_REQUEST_BODY_BYTES", default_value_t = 16 * 1024 * 1024)]
+    #[arg(long, env = "RSCLAW_TUNNEL_MAX_REQUEST_BODY_BYTES", default_value_t = 25 * 1024 * 1024)]
     pub max_request_body_bytes: usize,
     /// Per-tunnel request budget. 0 disables this limiter.
     #[arg(
@@ -184,10 +184,15 @@ async fn handle_tunnel_socket(mut socket: WebSocket, state: AppState) {
 
     let (mut ws_tx, mut ws_rx) = socket.split();
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<OutboundFrame>();
-    state
+    if let Err(error) = state
         .registry
         .register(tunnel_id.clone(), TunnelSender::new(out_tx))
-        .await;
+        .await
+    {
+        tracing::warn!(tunnel_id, %error, "duplicate tunnel registration rejected");
+        let _ = ws_tx.send(Message::Close(None)).await;
+        return;
+    }
 
     let ack = ControlFrame::HelloAck {
         protocol_version: PROTOCOL_VERSION,
@@ -351,8 +356,14 @@ async fn proxy_inner(
             .expect("build rate-limit response");
     }
 
-    let Ok(mut stream) = state.registry.open_stream(&tunnel_id).await else {
-        return (StatusCode::BAD_GATEWAY, "tunnel is not connected").into_response();
+    let mut stream = match state.registry.open_stream(&tunnel_id).await {
+        Ok(stream) => stream,
+        Err(OpenStreamError::NotConnected) => {
+            return (StatusCode::BAD_GATEWAY, "tunnel is not connected").into_response();
+        }
+        Err(OpenStreamError::CapacityReached) => {
+            return (StatusCode::SERVICE_UNAVAILABLE, "tunnel is at capacity").into_response();
+        }
     };
 
     let request_path = public_path(path, &uri);

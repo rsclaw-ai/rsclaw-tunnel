@@ -30,6 +30,12 @@ impl TunnelSender {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenStreamError {
+    NotConnected,
+    CapacityReached,
+}
+
 #[derive(Debug)]
 pub struct OpenStream {
     pub stream_id: StreamId,
@@ -80,8 +86,14 @@ impl Registry {
         }
     }
 
-    pub async fn register(&self, tunnel_id: String, tx: TunnelSender) {
+    /// Registers a tunnel id only when it is not already owned by an active
+    /// connection. Replacing an entry would orphan in-flight streams and let a
+    /// second client hijack another gateway's public route.
+    pub async fn register(&self, tunnel_id: String, tx: TunnelSender) -> anyhow::Result<()> {
         let mut inner = self.inner.lock().await;
+        if inner.tunnels.contains_key(&tunnel_id) {
+            anyhow::bail!("tunnel id already connected");
+        }
         inner.tunnels.insert(
             tunnel_id,
             TunnelEntry {
@@ -91,6 +103,7 @@ impl Registry {
                 pending: HashMap::new(),
             },
         );
+        Ok(())
     }
 
     pub async fn unregister(&self, tunnel_id: &str) {
@@ -100,16 +113,16 @@ impl Registry {
         }
     }
 
-    pub async fn open_stream(&self, tunnel_id: &str) -> anyhow::Result<OpenStream> {
+    pub async fn open_stream(&self, tunnel_id: &str) -> Result<OpenStream, OpenStreamError> {
         let mut inner = self.inner.lock().await;
         inner.counters.total_public_requests += 1;
         let Some(entry) = inner.tunnels.get_mut(tunnel_id) else {
             inner.counters.unknown_tunnel_rejects += 1;
-            anyhow::bail!("unknown tunnel");
+            return Err(OpenStreamError::NotConnected);
         };
 
         if entry.active_streams.len() >= self.max_streams_per_tunnel {
-            anyhow::bail!("tunnel stream capacity reached");
+            return Err(OpenStreamError::CapacityReached);
         }
 
         let stream_id = entry.next_stream_id;
@@ -206,12 +219,32 @@ mod tests {
         let registry = Registry::new(1);
         registry
             .register("alice".to_string(), TunnelSender::closed())
-            .await;
+            .await
+            .expect("register alice");
 
         let stream = registry.open_stream("alice").await.expect("first stream");
-        assert!(registry.open_stream("alice").await.is_err());
+        assert_eq!(
+            registry.open_stream("alice").await.unwrap_err(),
+            OpenStreamError::CapacityReached
+        );
         registry.finish_stream("alice", stream.stream_id).await;
         assert!(registry.open_stream("alice").await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn duplicate_tunnel_registration_is_rejected() {
+        let registry = Registry::new(10);
+        registry
+            .register("alice".to_string(), TunnelSender::closed())
+            .await
+            .expect("first registration");
+
+        let duplicate = registry
+            .register("alice".to_string(), TunnelSender::closed())
+            .await;
+
+        assert!(duplicate.is_err());
+        assert_eq!(registry.stats_snapshot().await.connected_tunnels, 1);
     }
 
     #[tokio::test]
@@ -219,10 +252,12 @@ mod tests {
         let registry = Registry::new(10);
         registry
             .register("alice".to_string(), TunnelSender::closed())
-            .await;
+            .await
+            .expect("register alice");
         registry
             .register("bob".to_string(), TunnelSender::closed())
-            .await;
+            .await
+            .expect("register bob");
 
         let stats = registry.stats_snapshot().await;
         assert_eq!(stats.connected_tunnels, 2);
