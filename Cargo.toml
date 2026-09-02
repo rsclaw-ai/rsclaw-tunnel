@@ -15,7 +15,7 @@ path = "src/main.rs"
 # Server: axum for HTTP/SSE, tokio-tungstenite for the WS rendezvous side.
 axum = { version = "0.8", features = ["ws", "macros"] }
 tokio = { version = "1", features = ["full"] }
-tokio-tungstenite = "0.29"
+tokio-tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
 tower = "0.5"
 tower-http = { version = "0.6", features = ["trace"] }
 

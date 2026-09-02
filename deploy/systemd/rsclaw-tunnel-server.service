@@ -20,13 +20,14 @@ Environment=RSCLAW_TUNNEL_MAX_STREAMS_PER_TUNNEL=256
 Environment=RSCLAW_TUNNEL_MAX_REQUEST_BODY_BYTES=26214400
 Environment=RSCLAW_TUNNEL_REQUESTS_PER_MINUTE_PER_TUNNEL=600
 Environment=RSCLAW_TUNNEL_REQUESTS_PER_MINUTE_PER_METHOD=120
+EnvironmentFile=-/etc/rsclaw-tunnel/server.env
 # Leave RSCLAW_TUNNEL_REGISTER_TOKENS unset to disable client registration
 # auth only when RSCLAW_TUNNEL_ALLOW_OPEN_REGISTRATION=true. Set tokens in
 # an override conf for production:
 #   Environment=RSCLAW_TUNNEL_REGISTER_TOKENS=tok-1,tok-2,tok-3
 #   Environment=RSCLAW_TUNNEL_A2A_AUTH_FILE=/etc/rsclaw-tunnel/a2a-auth.json
 
-ExecStart=/home/ai/rsclaw-tunnel/target/release/rsclaw-tunnel server
+ExecStart=/home/ai/rsclaw-tunnel/rsclaw-tunnel server
 
 # Restart policy — generous backoff so a misconfig doesn't flap.
 Restart=on-failure

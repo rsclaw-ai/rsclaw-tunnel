@@ -38,7 +38,9 @@ pub async fn run(args: ClientArgs) -> Result<()> {
     loop {
         match run_once(args.clone()).await {
             Ok(()) => tracing::warn!("tunnel websocket closed"),
-            Err(err) => tracing::warn!(%err, "tunnel client connection failed"),
+            Err(err) => {
+                tracing::warn!(error = %format!("{err:#}"), "tunnel client connection failed")
+            }
         }
         tokio::time::sleep(backoff).await;
         backoff = (backoff * 2).min(Duration::from_secs(60));
