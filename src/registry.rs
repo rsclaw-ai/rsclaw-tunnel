@@ -140,11 +140,14 @@ impl Registry {
 
     pub async fn finish_stream(&self, tunnel_id: &str, stream_id: StreamId) {
         let mut inner = self.inner.lock().await;
-        if let Some(entry) = inner.tunnels.get_mut(tunnel_id) {
-            entry.active_streams.remove(&stream_id);
+        let finished = inner.tunnels.get_mut(tunnel_id).is_some_and(|entry| {
+            let was_active = entry.active_streams.remove(&stream_id);
             entry.pending.remove(&stream_id);
+            was_active
+        });
+        if finished {
+            inner.counters.total_completed_responses += 1;
         }
-        inner.counters.total_completed_responses += 1;
     }
 
     pub async fn send_response_head(

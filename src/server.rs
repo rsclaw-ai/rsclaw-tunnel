@@ -2,7 +2,9 @@
 
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context as TaskContext, Poll};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -14,7 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router, routing::any};
 use clap::Args;
-use futures::{SinkExt, StreamExt};
+use futures::{SinkExt, Stream, StreamExt};
 use tokio::net::TcpListener;
 use tokio::sync::{Mutex, mpsc};
 use tokio_stream::wrappers::UnboundedReceiverStream;
@@ -211,8 +213,6 @@ async fn handle_tunnel_socket(mut socket: WebSocket, state: AppState) {
         return;
     }
 
-    let writer_tunnel_id = tunnel_id.clone();
-    let writer_registry = state.registry.clone();
     let writer = tokio::spawn(async move {
         while let Some(frame) = out_rx.recv().await {
             let message = match frame {
@@ -227,7 +227,6 @@ async fn handle_tunnel_socket(mut socket: WebSocket, state: AppState) {
                 break;
             }
         }
-        writer_registry.unregister(&writer_tunnel_id).await;
     });
 
     while let Some(message) = ws_rx.next().await {
@@ -413,8 +412,14 @@ async fn proxy_inner(
         return (StatusCode::BAD_GATEWAY, "tunnel response timeout").into_response();
     };
 
-    let body_stream = UnboundedReceiverStream::new(stream.response.into_body_receiver())
-        .map(Ok::<Bytes, Infallible>);
+    let body_stream = CancelOnDropStream {
+        inner: UnboundedReceiverStream::new(stream.response.into_body_receiver()),
+        tunnel_tx: stream.tunnel_tx.clone(),
+        registry: state.registry.clone(),
+        tunnel_id: tunnel_id.clone(),
+        stream_id: stream.stream_id,
+    }
+    .map(Ok::<Bytes, Infallible>);
     let mut builder = Response::builder().status(head.status);
     for (name, value) in head.headers {
         if let (Ok(name), Ok(value)) = (
@@ -427,6 +432,38 @@ async fn proxy_inner(
     builder
         .body(Body::from_stream(body_stream))
         .unwrap_or_else(|_| (StatusCode::BAD_GATEWAY, "invalid response").into_response())
+}
+
+struct CancelOnDropStream {
+    inner: UnboundedReceiverStream<Bytes>,
+    tunnel_tx: TunnelSender,
+    registry: Registry,
+    tunnel_id: String,
+    stream_id: u32,
+}
+
+impl Stream for CancelOnDropStream {
+    type Item = Bytes;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Option<Self::Item>> {
+        Pin::new(&mut self.inner).poll_next(cx)
+    }
+}
+
+impl Drop for CancelOnDropStream {
+    fn drop(&mut self) {
+        let _ = self
+            .tunnel_tx
+            .send(OutboundFrame::Control(ControlFrame::Cancel {
+                stream_id: self.stream_id,
+            }));
+        let registry = self.registry.clone();
+        let tunnel_id = self.tunnel_id.clone();
+        let stream_id = self.stream_id;
+        tokio::spawn(async move {
+            registry.finish_stream(&tunnel_id, stream_id).await;
+        });
+    }
 }
 
 fn registration_allowed(settings: &ServerSettings, bearer: Option<&str>) -> bool {

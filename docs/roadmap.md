@@ -28,8 +28,8 @@ deferred phases don't block earlier ones from being useful.
 - [x] SSE pass-through (`Content-Type: text/event-stream`)
 - [x] SSE end-to-end test against a mock rsclaw
 - [ ] `SubscribeToTask` works after the originating client disconnects
-- [ ] Cancel propagation: client closes mid-SSE → `Cancel` frame →
-      server tears the public response down
+- [x] Cancel propagation: public caller closes mid-SSE → `Cancel` frame →
+      tunnel client aborts the local gateway request and releases stream capacity
 
 ## Phase 4 — multi-tenant + auth
 

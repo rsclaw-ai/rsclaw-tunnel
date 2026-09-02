@@ -1,5 +1,10 @@
+use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::body::Body;
@@ -8,7 +13,7 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use bytes::Bytes;
-use futures::SinkExt;
+use futures::{SinkExt, Stream};
 use rsclaw_tunnel::client::{ClientArgs, run_once};
 use rsclaw_tunnel::config::ServerSettings;
 use rsclaw_tunnel::protocol::ControlFrame;
@@ -148,6 +153,120 @@ async fn sse_response_streams_through_tunnel() {
     assert!(text.contains("event: message"));
     assert!(text.contains("data: one"));
     assert!(text.contains("data: two"));
+
+    client.abort();
+    tunnel.abort();
+    mock.abort();
+}
+
+#[tokio::test]
+async fn public_disconnect_cancels_the_local_stream() {
+    let tunnel = spawn_tunnel_server(Some("reg-token")).await;
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind cancellable mock");
+    let addr = listener.local_addr().expect("cancellable mock addr");
+    let route_cancelled = cancelled.clone();
+    let router = Router::new().route(
+        "/slow-stream",
+        get(move || {
+            let route_cancelled = route_cancelled.clone();
+            async move {
+                let mut headers = HeaderMap::new();
+                headers.insert(
+                    axum::http::header::CONTENT_TYPE,
+                    HeaderValue::from_static("text/event-stream"),
+                );
+                (
+                    headers,
+                    Body::from_stream(PendingBody {
+                        dropped: route_cancelled,
+                    }),
+                )
+            }
+        }),
+    );
+    let task = tokio::spawn(async move {
+        axum::serve(listener, router)
+            .await
+            .expect("serve cancellable mock");
+    });
+    let mock = MockHandle { addr, task };
+    let client = spawn_client(&tunnel, &mock).await;
+    wait_for_tunnel(&tunnel, "alice").await;
+
+    let response = reqwest::get(format!("{}/alice/slow-stream", tunnel.http_url))
+        .await
+        .expect("open public stream");
+    assert_eq!(response.status(), StatusCode::OK);
+    drop(response);
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while !cancelled.load(Ordering::SeqCst) && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        cancelled.load(Ordering::SeqCst),
+        "local response stream was not cancelled"
+    );
+
+    client.abort();
+    tunnel.abort();
+    mock.abort();
+}
+
+#[tokio::test]
+async fn saturated_tunnel_returns_service_unavailable() {
+    let tunnel = spawn_tunnel_server_with(ServerOptions {
+        register_token: Some("reg-token"),
+        max_streams_per_tunnel: 1,
+        ..ServerOptions::default()
+    })
+    .await;
+    let dropped = Arc::new(AtomicBool::new(false));
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind saturation mock");
+    let addr = listener.local_addr().expect("saturation mock addr");
+    let route_dropped = dropped.clone();
+    let router = Router::new().route(
+        "/slow-stream",
+        get(move || {
+            let route_dropped = route_dropped.clone();
+            async move {
+                let mut headers = HeaderMap::new();
+                headers.insert(
+                    axum::http::header::CONTENT_TYPE,
+                    HeaderValue::from_static("text/event-stream"),
+                );
+                (
+                    headers,
+                    Body::from_stream(PendingBody {
+                        dropped: route_dropped,
+                    }),
+                )
+            }
+        }),
+    );
+    let task = tokio::spawn(async move {
+        axum::serve(listener, router)
+            .await
+            .expect("serve saturation mock");
+    });
+    let mock = MockHandle { addr, task };
+    let client = spawn_client(&tunnel, &mock).await;
+    wait_for_tunnel(&tunnel, "alice").await;
+
+    let first = reqwest::get(format!("{}/alice/slow-stream", tunnel.http_url))
+        .await
+        .expect("open first stream");
+    assert_eq!(first.status(), StatusCode::OK);
+    let second = reqwest::get(format!("{}/alice/slow-stream", tunnel.http_url))
+        .await
+        .expect("open saturated stream");
+    assert_eq!(second.status(), StatusCode::SERVICE_UNAVAILABLE);
+    drop(first);
 
     client.abort();
     tunnel.abort();
@@ -318,6 +437,7 @@ async fn spawn_tunnel_server(register_token: Option<&str>) -> ServerHandle {
 struct ServerOptions<'a> {
     register_token: Option<&'a str>,
     a2a_auth_file: Option<PathBuf>,
+    max_streams_per_tunnel: usize,
     max_request_body_bytes: usize,
     requests_per_minute_per_tunnel: u32,
     requests_per_minute_per_method: u32,
@@ -326,6 +446,11 @@ struct ServerOptions<'a> {
 async fn spawn_tunnel_server_with(options: ServerOptions<'_>) -> ServerHandle {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind tunnel");
     let addr = listener.local_addr().expect("tunnel addr");
+    let max_streams_per_tunnel = if options.max_streams_per_tunnel == 0 {
+        16
+    } else {
+        options.max_streams_per_tunnel
+    };
     let max_request_body_bytes = if options.max_request_body_bytes == 0 {
         1024 * 1024
     } else {
@@ -339,7 +464,7 @@ async fn spawn_tunnel_server_with(options: ServerOptions<'_>) -> ServerHandle {
             .as_ref()
             .map(|path| path.display().to_string()),
         allow_open_registration: options.register_token.is_none(),
-        max_streams_per_tunnel: 16,
+        max_streams_per_tunnel,
         max_request_body_bytes,
         requests_per_minute_per_tunnel: options.requests_per_minute_per_tunnel,
         requests_per_minute_per_method: options.requests_per_minute_per_method,
@@ -424,6 +549,24 @@ async fn json_rpc(Json(body): Json<serde_json::Value>) -> Json<serde_json::Value
         "id": body["id"].clone(),
         "result": {"echo_method": body["method"].clone()}
     }))
+}
+
+struct PendingBody {
+    dropped: Arc<AtomicBool>,
+}
+
+impl Stream for PendingBody {
+    type Item = Result<Bytes, Infallible>;
+
+    fn poll_next(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        Poll::Pending
+    }
+}
+
+impl Drop for PendingBody {
+    fn drop(&mut self) {
+        self.dropped.store(true, Ordering::SeqCst);
+    }
 }
 
 async fn sse() -> impl IntoResponse {

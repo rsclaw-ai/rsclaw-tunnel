@@ -89,18 +89,39 @@ pub async fn run_once(args: ClientArgs) -> Result<()> {
 
     let http = reqwest::Client::new();
     let mut pending: HashMap<StreamId, LocalRequest> = HashMap::new();
+    let mut active: HashMap<StreamId, tokio::task::AbortHandle> = HashMap::new();
+    let (done_tx, mut done_rx) = mpsc::unbounded_channel::<StreamId>();
 
-    while let Some(message) = ws_rx.next().await {
-        match message? {
-            Message::Text(text) => {
-                handle_control(&args, &http, &out_tx, &mut pending, &text).await?;
+    loop {
+        tokio::select! {
+            message = ws_rx.next() => {
+                let Some(message) = message else { break };
+                match message? {
+                    Message::Text(text) => {
+                        handle_control(
+                            &args,
+                            &http,
+                            &out_tx,
+                            &mut pending,
+                            &mut active,
+                            &done_tx,
+                            &text,
+                        ).await?;
+                    }
+                    Message::Binary(buf) => handle_body(&mut pending, &buf)?,
+                    Message::Close(_) => break,
+                    Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
+                }
             }
-            Message::Binary(buf) => handle_body(&mut pending, &buf)?,
-            Message::Close(_) => break,
-            Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
+            Some(stream_id) = done_rx.recv() => {
+                active.remove(&stream_id);
+            }
         }
     }
 
+    for handle in active.into_values() {
+        handle.abort();
+    }
     writer.abort();
     Ok(())
 }
@@ -118,6 +139,8 @@ async fn handle_control(
     http: &reqwest::Client,
     out_tx: &mpsc::UnboundedSender<Message>,
     pending: &mut HashMap<StreamId, LocalRequest>,
+    active: &mut HashMap<StreamId, tokio::task::AbortHandle>,
+    done_tx: &mpsc::UnboundedSender<StreamId>,
     text: &str,
 ) -> Result<()> {
     match serde_json::from_str::<ControlFrame>(text)? {
@@ -143,13 +166,19 @@ async fn handle_control(
                 let args = args.clone();
                 let http = http.clone();
                 let out_tx = out_tx.clone();
-                tokio::spawn(async move {
+                let done_tx = done_tx.clone();
+                let task = tokio::spawn(async move {
                     forward_local(args, http, out_tx, stream_id, request).await;
+                    let _ = done_tx.send(stream_id);
                 });
+                active.insert(stream_id, task.abort_handle());
             }
         }
         ControlFrame::Cancel { stream_id } => {
             pending.remove(&stream_id);
+            if let Some(handle) = active.remove(&stream_id) {
+                handle.abort();
+            }
         }
         frame => tracing::debug!(?frame, "client ignored unexpected control frame"),
     }
