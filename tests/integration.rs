@@ -314,6 +314,51 @@ async fn edge_a2a_auth_rejects_before_forwarding() {
 }
 
 #[tokio::test]
+async fn edge_auth_leaves_encrypted_calls_to_the_gateway() {
+    let auth_file = write_auth_file().await;
+    let tunnel = spawn_tunnel_server_with(ServerOptions {
+        register_token: Some("reg-token"),
+        a2a_auth_file: Some(auth_file),
+        ..ServerOptions::default()
+    })
+    .await;
+    let mock = spawn_mock_rsclaw().await;
+    let client = spawn_client(&tunnel, &mock).await;
+
+    wait_for_tunnel(&tunnel, "alice").await;
+
+    let http = reqwest::Client::new();
+    let call = http
+        .post(format!("{}/alice/api/v1/e2e/call", tunnel.http_url))
+        .json(&json!({"jsonrpc":"2.0","id":1,"method":"sealed"}))
+        .send()
+        .await
+        .expect("encrypted call");
+    assert_eq!(call.status(), StatusCode::OK);
+
+    for path in ["api/v1/e2e/../a2a", "api/v1/e2e/callx", "api/v1/a2a"] {
+        let other = http
+            .post(format!("{}/alice/{path}", tunnel.http_url))
+            .json(&json!({"jsonrpc":"2.0","id":1,"method":"x"}))
+            .send()
+            .await
+            .expect("plain call");
+        assert_eq!(other.status(), StatusCode::UNAUTHORIZED, "{path}");
+    }
+
+    let unknown = http
+        .post(format!("{}/bob/api/v1/e2e/call", tunnel.http_url))
+        .send()
+        .await
+        .expect("unknown tunnel");
+    assert_eq!(unknown.status(), StatusCode::BAD_GATEWAY);
+
+    client.abort();
+    tunnel.abort();
+    mock.abort();
+}
+
+#[tokio::test]
 async fn per_tunnel_rate_limit_returns_429() {
     let tunnel = spawn_tunnel_server_with(ServerOptions {
         register_token: Some("reg-token"),
@@ -501,6 +546,7 @@ async fn spawn_mock_rsclaw() -> MockHandle {
     let router = Router::new()
         .route("/.well-known/agent.json", get(agent_card))
         .route("/api/v1/a2a", post(json_rpc))
+        .route("/api/v1/e2e/call", post(json_rpc))
         .route("/stream", get(sse));
     let task = tokio::spawn(async move {
         axum::serve(listener, router).await.expect("serve mock");

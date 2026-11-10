@@ -325,11 +325,18 @@ async fn proxy_inner(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    match state.auth.check(
-        &tunnel_id,
-        bearer_token(&headers).as_deref(),
-        api_key(&headers).as_deref(),
-    ) {
+    // Encrypted gateway traffic carries its credential inside the
+    // ciphertext, so the edge cannot check it; the gateway authenticates it.
+    let outcome = if is_e2e_path(&path) {
+        AuthOutcome::OpenTunnel
+    } else {
+        state.auth.check(
+            &tunnel_id,
+            bearer_token(&headers).as_deref(),
+            api_key(&headers).as_deref(),
+        )
+    };
+    match outcome {
         AuthOutcome::Allow | AuthOutcome::OpenTunnel => {}
         AuthOutcome::MissingToken => {
             state.registry.count_auth_reject().await;
@@ -509,6 +516,18 @@ async fn check_rate_limit(state: &AppState, tunnel_id: &str, rpc_method: Option<
     }
 
     true
+}
+
+/// The gateway's end-to-end encrypted endpoints. Matched exactly, so no
+/// other path can borrow the exemption from the edge token check.
+const E2E_PATHS: &[&str] = &[
+    "api/v1/e2e/handshake",
+    "api/v1/e2e/call",
+    "api/v1/e2e/events",
+];
+
+fn is_e2e_path(path: &str) -> bool {
+    E2E_PATHS.contains(&path)
 }
 
 fn public_path(path: String, uri: &Uri) -> String {
