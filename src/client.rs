@@ -209,6 +209,10 @@ async fn forward_local(
     let method = request.method.parse::<Method>().unwrap_or(Method::GET);
     let mut builder = http.request(method, url).body(request.body);
 
+    let marked = request
+        .headers
+        .iter()
+        .any(|(name, _)| is_forwarding_header(name));
     for (name, value) in request.headers {
         if matches!(
             name.as_str(),
@@ -217,6 +221,12 @@ async fn forward_local(
             continue;
         }
         builder = builder.header(name, value);
+    }
+    // The gateway sees this client as a loopback peer; the forwarding header
+    // tells it the request came from outside, so it does not get the trust
+    // the gateway gives local processes. A caller cannot remove it.
+    if !marked {
+        builder = builder.header("forwarded", FORWARDED_MARK);
     }
 
     let result = async {
@@ -273,6 +283,17 @@ async fn forward_local(
             },
         );
     }
+}
+
+/// RFC 7239 obfuscated identifier for a caller whose address is unknown
+/// here.
+const FORWARDED_MARK: &str = "for=_rsclaw-tunnel";
+
+fn is_forwarding_header(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "forwarded" | "x-forwarded-for" | "x-real-ip"
+    )
 }
 
 fn response_headers(headers: &reqwest::header::HeaderMap) -> Vec<(String, String)> {

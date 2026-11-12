@@ -88,6 +88,37 @@ async fn protocol_version_mismatch_is_rejected() {
 }
 
 #[tokio::test]
+async fn forwarded_requests_are_marked_for_the_gateway() {
+    let tunnel = spawn_tunnel_server(Some("reg-token")).await;
+    let mock = spawn_mock_rsclaw().await;
+    let client = spawn_client(&tunnel, &mock).await;
+
+    wait_for_tunnel(&tunnel, "alice").await;
+
+    let url = format!("{}/alice/headers", tunnel.http_url);
+    let http = reqwest::Client::new();
+    let bare: serde_json::Value = http.get(&url).send().await.unwrap().json().await.unwrap();
+    assert_eq!(bare["forwarded"], "for=_rsclaw-tunnel");
+
+    // A proxy in front already marked it: kept as is, no second mark.
+    let proxied: serde_json::Value = http
+        .get(&url)
+        .header("x-forwarded-for", "203.0.113.7")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(proxied["x-forwarded-for"], "203.0.113.7");
+    assert!(proxied["forwarded"].is_null());
+
+    client.abort();
+    tunnel.abort();
+    mock.abort();
+}
+
+#[tokio::test]
 async fn get_request_forwards_to_local_gateway() {
     let tunnel = spawn_tunnel_server(Some("reg-token")).await;
     let mock = spawn_mock_rsclaw().await;
@@ -540,6 +571,16 @@ async fn write_auth_file() -> PathBuf {
     path
 }
 
+async fn forwarding_headers(headers: HeaderMap) -> Json<serde_json::Value> {
+    let get = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
+    Json(json!({"forwarded": get("forwarded"), "x-forwarded-for": get("x-forwarded-for")}))
+}
+
 async fn spawn_mock_rsclaw() -> MockHandle {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind mock");
     let addr = listener.local_addr().expect("mock addr");
@@ -547,7 +588,8 @@ async fn spawn_mock_rsclaw() -> MockHandle {
         .route("/.well-known/agent.json", get(agent_card))
         .route("/api/v1/a2a", post(json_rpc))
         .route("/api/v1/e2e/call", post(json_rpc))
-        .route("/stream", get(sse));
+        .route("/stream", get(sse))
+        .route("/headers", get(forwarding_headers));
     let task = tokio::spawn(async move {
         axum::serve(listener, router).await.expect("serve mock");
     });
